@@ -1600,21 +1600,21 @@ def _written_at(fd, names):
 def _clipboard_texts():
     """The history that was written last. The other one is not opened, so a
     history left behind by a plugin which is no longer used cannot hide it."""
-    found = []
+    folders = []
     try:
         for folder, names, read in CLIP_HISTORIES:
             try:
-                fd = walk([".local", "state", folder])
+                folders.append((walk([".local", "state", folder]), names, read))
             except FileNotFoundError:
                 continue
-            found.append((_written_at(fd, names), fd, read))
-        written = [history for history in found if history[0] is not None]
+        written = [(_written_at(fd, names), fd, read) for fd, names, read in folders]
+        written = [history for history in written if history[0] is not None]
         if not written:
             return []
         _, fd, read = max(written, key=lambda history: history[0])
         return read(fd)
     finally:
-        for _, fd, _ in found:
+        for fd, _, _ in folders:
             os.close(fd)
 
 
