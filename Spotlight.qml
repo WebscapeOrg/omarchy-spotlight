@@ -310,6 +310,8 @@ Item {
   property var menuCommands: []
 
   property var pluginCommands: []
+  // Null until the shell has said which plugins are on.
+  property var enabledPlugins: null
 
   // An id the probe could not answer is absent rather than false, and an
   // absent id draws no switch: a missing state is unknown, and a switch that
@@ -647,6 +649,7 @@ Item {
 
   function loadPluginCommands(raw) {
     var reply = root.helperReply(raw)
+    root.enabledPlugins = reply ? reply.plugins : null
     root.pluginCommands = Commands.fromPlugins(reply ? reply.plugins : [], root.pluginId)
     if (root.opened) root.rebuild()
   }
@@ -1379,7 +1382,8 @@ Item {
   }
 
   function commandRows(q, actionsOnly, learnedOnly) {
-    var catalogue = Commands.commands().concat(Commands.quicklinks()).concat(root.menuCommands).concat(root.pluginCommands)
+    var catalogue = Commands.openable(Commands.commands(), root.enabledPlugins)
+      .concat(Commands.quicklinks()).concat(root.menuCommands).concat(root.pluginCommands)
     if (actionsOnly) catalogue = catalogue.filter(function(c) { return c.kind !== "url" })
     if (learnedOnly) catalogue = catalogue.filter(function(c) {
       return c.kind !== "url" && Frecency.hasItem(root.usage, "action:" + c.key)

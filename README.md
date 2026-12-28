@@ -4,6 +4,14 @@
 
 Launch apps, switch windows, find files, search your clipboard and control your desktop from one input. Calculate, convert currencies, create reminders, search the web or ask AI without leaving Spotlight.
 
+> **This fork** follows [maajix/omarchy-spotlight](https://github.com/maajix/omarchy-spotlight) and differs in three ways:
+>
+> - **Clipboard history** also reads [Omapaste](https://github.com/pkayokay/omapaste)'s. The history that was written last is the one searched, and **Clipboard History** opens Omapaste where Omarchy's own clipboard is switched off.
+> - **File search** leaves out hidden folders and does not follow links, so a large home answers in a tenth of a second instead of running into the three-second limit. Start a search with a dot for hidden names, as in `f .bashrc`.
+> - A command whose plugin is switched off is not offered.
+>
+> Install it with `omarchy plugin add https://github.com/WebscapeOrg/omarchy-spotlight.git --enable`.
+
 [Website](https://maajix.github.io/omarchy-spotlight/) · [Documentation](https://maajix.github.io/omarchy-spotlight/docs/) · [Plugin marketplace](https://plugins.omarchy.org/plugin.html?id=io.github.maajix.spotlight)
 
 ![Spotlight showing mixed local search results](preview.png)

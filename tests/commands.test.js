@@ -73,6 +73,19 @@ test("fromPlugins keeps curated entries, skips itself and deduplicates plugin ID
   assert.deepEqual(Commands.fromPlugins({}), [])
 })
 
+test("openable drops the rows of switched-off plugins and opens the one that took a plugin's place", () => {
+  const catalogue = Commands.commands()
+  const summoned = plugins => Commands.openable(catalogue, plugins)
+    .filter(c => c.kind === "summon").map(c => [c.key, c.id])
+  assert.equal(Commands.openable(catalogue, null), catalogue)
+  assert.deepEqual(summoned([{ id: "omarchy.menu" }, { id: "omarchy.clipboard" }, { id: "omarchy.emojis" }]),
+    [["sum.emoji", "omarchy.emojis"], ["sum.clip", "omarchy.clipboard"], ["sum.menu", "omarchy.menu"]])
+  assert.deepEqual(summoned([{ id: "io.github.pkayokay.omapaste" }, null, { id: "test.emojis" }]),
+    [["sum.clip", "io.github.pkayokay.omapaste"]])
+  assert.equal(catalogue.find(c => c.key === "sum.clip").id, "omarchy.clipboard")
+  assert.equal(Commands.openable(catalogue, []).length, catalogue.filter(c => c.kind !== "summon").length)
+})
+
 test("QML discovers plugins and dispatches plugin and appearance actions through the helper", () => {
   const pluginsProc = { running: false }, pluginSummonProc = { running: false }
   let rebuilds = 0, dismissed = false, executed = null

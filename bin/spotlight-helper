@@ -24,7 +24,7 @@ the ownership check. File components are opened O_NOFOLLOW and must be regular
 files owned by us, which is what keeps a planted symlink, FIFO or device out.
 """
 
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 import base64
 import errno
 import fcntl
@@ -44,6 +44,7 @@ import shlex
 import shutil
 import signal
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -1536,24 +1537,78 @@ def cmd_write_usage():
     emit({"written": len(usage["items"])})
 
 
-def _clipboard_entries():
-    try:
-        fd = walk([".local", "state", "omarchy"])
-    except FileNotFoundError:
-        return []
-    try:
-        parsed = read_json(fd, "clipboard-history.json", CLIPBOARD_BYTES, [])
-    finally:
-        os.close(fd)
+def _omarchy_clips(fd):
+    parsed = read_json(fd, "clipboard-history.json", CLIPBOARD_BYTES, [])
     if not isinstance(parsed, list):
         return []
+    return [item.get("text") for item in parsed
+            if isinstance(item, dict) and item.get("type") == "text"]
+
+
+def _omapaste_clips(fd):
+    """Newest first, without the entries whose keeping time is over."""
+    # /proc/self/fd names the folder that walk() verified, not whatever its path
+    # leads to by now.
+    try:
+        with closing(sqlite3.connect("file:/proc/self/fd/%d/history.sqlite?mode=ro" % fd,
+                                     uri=True, timeout=1)) as history:
+            history.text_factory = lambda raw: raw.decode("utf-8", "replace")
+            texts, room = [], CLIPBOARD_BYTES
+            for (text,) in history.execute(
+                    "SELECT text FROM clips WHERE type = 'text' AND length(text) <= ?"
+                    " AND (keep_until IS NULL OR keep_until > ?) ORDER BY ts DESC, id DESC LIMIT ?",
+                    (CLIP_TEXT_BYTES, time.time(), CLIP_ENTRIES * 2)):
+                room -= len(text)
+                if room < 0:
+                    break
+                texts.append(text)
+            return texts
+    except sqlite3.Error:
+        raise Denied("the Omapaste history could not be read")
+
+
+# Omapaste, a clipboard plugin that takes the place of Omarchy's, keeps its own
+# history. The stamp and the write-ahead log change when the database does not.
+CLIP_HISTORIES = (
+    ("omarchy", ("clipboard-history.json",), _omarchy_clips),
+    ("omapaste", ("history.sqlite", "history.sqlite-wal", "history.sqlite.stamp"), _omapaste_clips),
+)
+
+
+def _written_at(fd, name):
+    try:
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != EUID:
+        raise Denied("%s is not a regular file owned by this user" % name)
+    return st.st_mtime_ns
+
+
+def _clipboard_texts():
+    """The history that was written last, so that one left behind by a plugin
+    which is no longer used does not hide the other."""
+    newest, texts = 0, []
+    for folder, names, read in CLIP_HISTORIES:
+        try:
+            fd = walk([".local", "state", folder])
+        except FileNotFoundError:
+            continue
+        try:
+            times = [_written_at(fd, name) for name in names]
+            if times[0] is None or max(filter(None, times)) <= newest:
+                continue
+            newest, texts = max(filter(None, times)), read(fd)
+        finally:
+            os.close(fd)
+    return texts
+
+
+def _clipboard_entries():
     out = []
-    for item in parsed:
+    for text in _clipboard_texts():
         if len(out) >= CLIP_ENTRIES:
             break
-        if not isinstance(item, dict) or item.get("type") != "text":
-            continue
-        text = item.get("text")
         if not isinstance(text, str) or not text.strip():
             continue
         try:
@@ -2093,9 +2148,15 @@ def cmd_files(argv):
     # --ignore-case overrides fd's smart-case, under which a term typed in caps
     # matches case-sensitively and "XLS" would miss ".xlsx".
     terms = pattern.split()[:FILES_MAX_TERMS]
-    fd_argv = ["fd", "--hidden", "--follow", "--one-file-system", "--ignore-case",
+    fd_argv = ["fd", "--one-file-system", "--ignore-case",
                "--print0", "--exclude", ".git", "--exclude", "node_modules",
                "--exclude", ".cache", "--max-results", str(FILES_COUNT)]
+    # A home folder of a few hundred thousand files takes 0.1 s without hidden
+    # folders and links, and over 10 s with both, so the deadline cut matches
+    # off. A search that starts with a dot asks for hidden names; a later term
+    # that does is an extension.
+    if len(terms[0]) > 1 and terms[0].startswith("."):
+        fd_argv.append("--hidden")
     for term in terms[1:]:
         fd_argv += ["--and", term]
     fd_argv += ["--", terms[0], directory]

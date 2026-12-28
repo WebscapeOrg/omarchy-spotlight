@@ -9,6 +9,7 @@ from pathlib import Path
 import random
 import select
 import shutil
+import sqlite3
 import signal
 import stat
 import subprocess
@@ -892,6 +893,29 @@ class HelperTests(unittest.TestCase):
                 HELPER.cmd_files([str(root / "alias"), "report"])
         self.assertEqual([item["path"] for item in json.loads(out.getvalue())["files"]],
                          [str(root / "alias" / "report\nnotes.txt")])
+
+    @unittest.skipUnless(shutil.which("fd"), "fd is required for an actual search")
+    def test_hidden_names_need_a_dot_and_links_are_not_followed(self):
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as elsewhere:
+            root = Path(directory)
+            for name in ("report.txt", ".settings/report.txt", "work/.report.txt"):
+                (root / name).parent.mkdir(exist_ok=True)
+                (root / name).touch()
+            (Path(elsewhere) / "report-elsewhere.txt").touch()
+            (root / "link").symlink_to(elsewhere, target_is_directory=True)
+
+            def found(pattern):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    HELPER.cmd_files([directory, pattern])
+                return sorted(os.path.relpath(item["path"], directory)
+                              for item in json.loads(out.getvalue())["files"])
+
+            self.assertEqual(found("report"), ["report.txt"])
+            self.assertEqual(found(".report"), ["work/.report.txt"])
+            self.assertEqual(found(".settings"), [".settings"])
+            self.assertEqual(found("report .txt"), ["report.txt"])
+            self.assertEqual(found("."), ["link", "report.txt", "work"])
 
     def test_deadline_reaps_the_process_group(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -3378,6 +3402,68 @@ class PreviewTests(unittest.TestCase):
         self.assertNotEqual(fresh["items"][0]["token"], first)
         with mock.patch.object(HELPER, "read_stdin", return_value=fresh["key"].encode()):
             self.assertFalse(self.call("clipboard-preview", first)["ok"])
+
+    def omapaste(self, *rows, written=None):
+        folder = self.home / ".local" / "state" / "omapaste"
+        folder.mkdir(parents=True, exist_ok=True)
+        database = folder / "history.sqlite"
+        with contextlib.closing(sqlite3.connect(database)) as history:
+            history.execute("PRAGMA journal_mode=WAL")
+            history.execute("CREATE TABLE IF NOT EXISTS clips (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL,"
+                            " text TEXT, keep_until REAL, ts REAL NOT NULL)")
+            history.executemany("INSERT INTO clips (type, text, keep_until, ts) VALUES (?, ?, ?, ?)", rows)
+            history.commit()
+        if written:
+            for name in os.listdir(folder):
+                os.utime(folder / name, (written, written))
+        return database
+
+    def titles(self):
+        listing = self.call("read-clipboard")
+        self.assertTrue(listing["ok"], listing)
+        return [item["title"] for item in listing["items"]]
+
+    def test_omapaste_history_is_listed_newest_first_without_images_and_expired_entries(self):
+        now = time.time()
+        self.omapaste(("text", "older", None, now - 60), ("text", "newer", now + 3600, now - 5),
+                      ("text", "expired", now - 1, now - 1), ("image", None, None, now), ("text", "  ", None, now))
+        self.assertEqual(self.titles(), ["newer", "older"])
+        listing = self.call("read-clipboard")
+        with mock.patch.object(HELPER, "read_stdin", return_value=listing["key"].encode()), \
+                mock.patch.object(HELPER.subprocess, "run") as copy:
+            self.assertEqual(self.call("clipboard-copy", listing["items"][1]["token"])["copied"], 5)
+        self.assertEqual(copy.call_args.kwargs["input"], b"older")
+
+    def test_the_clipboard_history_written_last_is_the_one_listed(self):
+        now = time.time()
+        state = self.home / ".local" / "state" / "omarchy"
+        state.mkdir(parents=True)
+        history = state / "clipboard-history.json"
+        history.write_text(json.dumps([{"type": "text", "text": "from Omarchy"}]))
+        database = self.omapaste(("text", "from Omapaste", None, now), written=now - 100)
+        os.utime(history, (now - 50, now - 50))
+        self.assertEqual(self.titles(), ["from Omarchy"])
+        stamp = database.with_name("history.sqlite.stamp")
+        stamp.write_text("now")
+        os.utime(stamp, (now, now))
+        self.assertEqual(self.titles(), ["from Omapaste"])
+        history.unlink()
+        self.assertEqual(self.titles(), ["from Omapaste"])
+
+    def test_an_omapaste_history_that_cannot_be_read_says_so(self):
+        folder = self.home / ".local" / "state" / "omapaste"
+        folder.mkdir(parents=True)
+        (folder / "history.sqlite").write_text("no database " * 100)
+        self.assertEqual(self.call("read-clipboard")["error"], "the Omapaste history could not be read")
+        (folder / "history.sqlite").unlink()
+        (folder / "history.sqlite").symlink_to(self.home / "elsewhere")
+        self.assertFalse(self.call("read-clipboard")["ok"])
+
+    def test_omapaste_texts_stop_at_the_size_that_may_be_read(self):
+        now = time.time()
+        self.omapaste(*[("text", str(n) * 60, None, now - n) for n in range(9)])
+        with mock.patch.object(HELPER, "CLIPBOARD_BYTES", 200):
+            self.assertEqual(self.titles(), ["0" * 60, "1" * 60, "2" * 60])
 
     def test_clipboard_copy_preserves_utf8_at_the_size_cap(self):
         state = self.home / ".local" / "state" / "omarchy"
