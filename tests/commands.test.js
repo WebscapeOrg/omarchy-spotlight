@@ -83,6 +83,11 @@ test("openable drops the rows of switched-off plugins and opens the one that too
   assert.deepEqual(summoned([{ id: "io.github.pkayokay.omapaste" }, null, { id: "test.emojis" }]),
     [["sum.clip", "io.github.pkayokay.omapaste"]])
   assert.equal(catalogue.find(c => c.key === "sum.clip").id, "omarchy.clipboard")
+  const omapaste = { id: "io.github.pkayokay.omapaste", name: "Omapaste" }
+  assert.match(Commands.openable(catalogue, [omapaste]).find(c => c.key === "sum.clip").keywords, / omapaste$/)
+  assert.deepEqual(Commands.fromPlugins([omapaste]), [], "its row stands under Clipboard History")
+  assert.deepEqual(Commands.fromPlugins([omapaste, { id: "omarchy.clipboard", name: "Clipboard" }]).map(c => c.id),
+    [omapaste.id], "with both switched on, each has a row")
   assert.equal(Commands.openable(catalogue, []).length, catalogue.filter(c => c.kind !== "summon").length)
 })
 

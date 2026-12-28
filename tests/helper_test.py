@@ -3450,6 +3450,25 @@ class PreviewTests(unittest.TestCase):
         history.unlink()
         self.assertEqual(self.titles(), ["from Omapaste"])
 
+    def test_a_clipboard_history_left_behind_is_not_opened(self):
+        now = time.time()
+        state = self.home / ".local" / "state" / "omarchy"
+        state.mkdir(parents=True)
+        history = state / "clipboard-history.json"
+        history.symlink_to(self.home / "elsewhere")
+        os.utime(history, (now - 50, now - 50), follow_symlinks=False)
+        database = self.omapaste(("text", "from Omapaste", None, now), written=now)
+        self.assertEqual(self.titles(), ["from Omapaste"])
+        history.unlink()
+        history.write_text(json.dumps([{"type": "text", "text": "from Omarchy"}]))
+        database.unlink()
+        database.symlink_to(self.home / "elsewhere")
+        for name in os.listdir(database.parent):
+            os.utime(database.parent / name, (now - 50, now - 50), follow_symlinks=False)
+        self.assertEqual(self.titles(), ["from Omarchy"])
+        os.utime(database, (now + 50, now + 50), follow_symlinks=False)
+        self.assertEqual(self.call("read-clipboard")["error"], "history.sqlite is not a regular file owned by this user")
+
     def test_an_omapaste_history_that_cannot_be_read_says_so(self):
         folder = self.home / ".local" / "state" / "omapaste"
         folder.mkdir(parents=True)
