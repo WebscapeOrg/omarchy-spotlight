@@ -3469,6 +3469,28 @@ class PreviewTests(unittest.TestCase):
         os.utime(database, (now + 50, now + 50), follow_symlinks=False)
         self.assertEqual(self.call("read-clipboard")["error"], "history.sqlite is not a regular file owned by this user")
 
+    def test_a_clipboard_folder_that_cannot_be_looked_into_does_not_hide_the_other_history(self):
+        now = time.time()
+        state = self.home / ".local" / "state" / "omarchy"
+        state.mkdir(parents=True)
+        history = state / "clipboard-history.json"
+        history.write_text(json.dumps([{"type": "text", "text": "from Omarchy"}]))
+        leftover = self.omapaste(("text", "from Omapaste", None, now), written=now + 50).parent
+        for mode in (0o400, 0o000, 0o777):
+            with self.subTest(mode=oct(mode)):
+                leftover.chmod(mode)
+                try:
+                    descriptors = len(os.listdir("/proc/self/fd"))
+                    self.assertEqual(self.titles(), ["from Omarchy"])
+                    history.rename(state / "aside")
+                    self.assertFalse(self.call("read-clipboard")["ok"])
+                    self.assertEqual(len(os.listdir("/proc/self/fd")), descriptors)
+                finally:
+                    leftover.chmod(0o700)
+                    if not history.exists():
+                        (state / "aside").rename(history)
+        self.assertEqual(self.titles(), ["from Omapaste"])
+
     def test_an_omapaste_history_that_cannot_be_read_says_so(self):
         folder = self.home / ".local" / "state" / "omapaste"
         folder.mkdir(parents=True)
