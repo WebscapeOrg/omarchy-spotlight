@@ -24,7 +24,7 @@ test("a clock with no day is its next occurrence, a passed morning hour trying p
     ["15:30", at(10), "2026-09-19 15:30", "today at 15:30"],
     ["9am", at(10), "2026-09-20 09:00", "tomorrow at 09:00"],
     ["11am", at(10), "2026-09-19 11:00", "today at 11:00"],
-    ["12am", at(10), "2026-09-20 00:00", "tomorrow at 00:00"],
+    ["12am", at(10), "2026-09-20 00:00", "tomorrow morning at 00:00"],
     ["12pm", at(10), "2026-09-19 12:00", "today at 12:00"],
     ["at 3", at(14), "2026-09-19 15:00", "today at 15:00"],
     ["at 3pm", at(16), "2026-09-20 15:00", "tomorrow at 15:00"],
@@ -52,6 +52,27 @@ test("labels say today or tomorrow, a weekday within the week, then the date", (
     ["25 dec at 18:00", at(10), "2026-12-25 18:00", "25 Dec at 18:00"],
     ["1 mar 2027", at(10), "2027-03-01 09:00", "1 Mar 2027"]
   ])
+})
+
+test("labels name the night or the morning in the last and the first hour of a day", () => {
+  check([
+    ["at 22:59", at(10), "2026-09-19 22:59", "today at 22:59"],
+    ["at 23:00", at(10), "2026-09-19 23:00", "tonight at 23:00"],
+    ["tonight at 11:59pm", at(10), "2026-09-19 23:59", "tonight at 23:59"],
+    ["at 0:59", at(0), "2026-09-19 00:59", "this morning at 00:59"],
+    ["at 1:00", at(0), "2026-09-19 01:00", "today at 01:00"],
+    ["tomorrow at 0:00", at(10), "2026-09-20 00:00", "tomorrow morning at 00:00"],
+    ["tomorrow at 0:59", at(10), "2026-09-20 00:59", "tomorrow morning at 00:59"],
+    ["tomorrow at 1:00", at(10), "2026-09-20 01:00", "tomorrow at 01:00"],
+    ["tomorrow at 22:59", at(10), "2026-09-20 22:59", "tomorrow at 22:59"],
+    ["tomorrow at 23:30", at(10), "2026-09-20 23:30", "tomorrow night at 23:30"],
+    ["friday at 23:30", at(10), "2026-09-25 23:30", "Fri at 23:30"],
+    ["in 1 day", at(23), "2026-09-20 23:00", "tomorrow"]
+  ])
+  const reminder = NaturalTime.parseReminder("remind me to lock up at 11:30pm", at(10))
+  assert.equal(reminder.label, "tonight at 23:30")
+  const event = NaturalTime.parseEvent("meeting with sarah tomorrow at 0:30", at(10))
+  assert.equal(event.label, "tomorrow morning at 00:30")
 })
 
 test("a clock without a day carries the hour as written for a day phrase to take", () => {
